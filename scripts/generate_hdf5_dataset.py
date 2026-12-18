@@ -33,6 +33,7 @@ import argparse
 import copy
 import json
 import logging
+import random
 import sys
 import time
 from pathlib import Path
@@ -82,6 +83,8 @@ def parse_args():
                         help="Store full-map lossless obs (W,H,27) instead of 7x7 egocentric crop")
     parser.add_argument("--policy-id", type=str, default=None,
                         help="Override policy_id tag (default: auto from checkpoint)")
+    parser.add_argument("--seed", type=int, default=None,
+                        help="Base episode seed; episode i uses seed+i and is recorded in HDF5")
     return parser.parse_args()
 
 
@@ -123,7 +126,7 @@ def make_policy_id(args, ckpt_path: Path, override) -> str:
 def collect_layout_episodes(
     agent, args, layout_name: str, num_episodes: int,
     horizon: int, deterministic: bool, policy_id_str: str,
-    full_obs: bool = False,
+    full_obs: bool = False, seed: int = None,
 ):
     """
     Run *num_episodes* on *layout_name* and return pre-allocated numpy arrays
@@ -192,7 +195,16 @@ def collect_layout_episodes(
 
     # --- Run episodes ------------------------------------------------------
     ep_t0 = time.time()
+    episode_seeds = np.full(num_episodes, -1, dtype=np.int64)
     for ep in range(num_episodes):
+        if seed is not None:
+            episode_seed = seed + ep
+            episode_seeds[ep] = episode_seed
+            random.seed(episode_seed)
+            np.random.seed(episode_seed % (2**32))
+            th.manual_seed(episode_seed)
+            if th.cuda.is_available():
+                th.cuda.manual_seed_all(episode_seed)
         p_idx = ep % num_players  # rotate ego position
         _setup_agents(p_idx)
         env.reset(p_idx=p_idx)
@@ -260,6 +272,7 @@ def collect_layout_episodes(
         "shaped_rewards": all_shaped_r,
         "dones": all_dones,
         "policy_id": policy_id,
+        "episode_seed": episode_seeds,
         "env_info": {
             "ep_sparse_r": ep_sparse_r,
             "ep_shaped_r": ep_shaped_r,
@@ -285,7 +298,13 @@ def write_layout_file(out_dir: Path, layout_name: str, data: dict, metadata: dic
 
         if "obs" in hf:
             # Append along episode axis (axis 0)
-            for key in ("obs", "actions", "sparse_rewards", "shaped_rewards", "dones", "policy_id"):
+            if "episode_seed" not in hf:
+                old_count = hf["obs"].shape[0]
+                hf.create_dataset(
+                    "episode_seed", data=np.full(old_count, -1, dtype=np.int64),
+                    maxshape=(None,), chunks=True,
+                )
+            for key in ("obs", "actions", "sparse_rewards", "shaped_rewards", "dones", "policy_id", "episode_seed"):
                 old = hf[key]
                 new = data[key]
                 old.resize(old.shape[0] + new.shape[0], axis=0)
@@ -297,7 +316,7 @@ def write_layout_file(out_dir: Path, layout_name: str, data: dict, metadata: dic
                 old.resize(old.shape[0] + new.shape[0], axis=0)
                 old[-new.shape[0]:] = new
         else:
-            for key in ("obs", "actions", "sparse_rewards", "shaped_rewards", "dones", "policy_id"):
+            for key in ("obs", "actions", "sparse_rewards", "shaped_rewards", "dones", "policy_id", "episode_seed"):
                 arr = data[key]
                 maxshape = (None,) + arr.shape[1:]   # resizable on episode dim
                 compress = {"compression": "gzip", "compression_opts": 4} if key == "obs" else {}
@@ -376,6 +395,7 @@ def main():
                     deterministic=cli.deterministic,
                     policy_id_str=pid,
                     full_obs=cli.full_obs,
+                    seed=None if cli.seed is None else cli.seed + ci * cli.episodes,
                 )
             except Exception as e:
                 log.error("    FAILED: %s", e, exc_info=True)
