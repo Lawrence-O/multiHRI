@@ -51,7 +51,7 @@ _handler = logging.StreamHandler(sys.stdout)
 _handler.setFormatter(logging.Formatter("%(asctime)s  %(message)s", datefmt="%H:%M:%S"))
 log.addHandler(_handler)
 
-from oai_agents.agents.agent_utils import load_agent
+from oai_agents.agents.agent_utils import load_agent, DummyAgent
 from oai_agents.common.state_encodings import ENCODING_SCHEMES
 from oai_agents.gym_environments.base_overcooked_env import OvercookedGymEnv
 
@@ -85,6 +85,13 @@ def parse_args():
                         help="Override policy_id tag (default: auto from checkpoint)")
     parser.add_argument("--seed", type=int, default=None,
                         help="Base episode seed; episode i uses seed+i and is recorded in HDF5")
+    parser.add_argument("--team-checkpoint", action="append", default=[],
+                        help="Additional policy checkpoint for mixed/random-swap modes (repeatable)")
+    parser.add_argument("--team-mode", choices=("self-play", "mixed", "random-swap"), default="self-play")
+    parser.add_argument("--random-slots", type=int, default=1,
+                        help="Random-action slots in random-swap mode")
+    parser.add_argument("--forbidden-seeds", type=str, default=None,
+                        help="Text file of held-out seed IDs; refuse any overlap")
     return parser.parse_args()
 
 
@@ -120,13 +127,41 @@ def make_policy_id(args, ckpt_path: Path, override) -> str:
     return f"mHRI_{n}_chef_{seed_dir}"
 
 
+def make_team_assignments(mode, episodes, n_players, n_policies, seed, random_slots=1):
+    """Return per-episode slot policy indices; -1 denotes uniform-random action."""
+    if mode not in ("self-play", "mixed", "random-swap"):
+        raise ValueError(f"unknown team mode: {mode}")
+    if n_policies < 1 or random_slots < 1 or random_slots >= n_players:
+        raise ValueError("need policies and 1..N-1 random slots")
+    rng = np.random.default_rng(seed)
+    rows = []
+    for _ in range(episodes):
+        slots = rng.integers(0, n_policies, size=n_players).tolist()
+        if mode == "self-play":
+            slots = [0] * n_players
+        elif mode == "random-swap":
+            for idx in rng.choice(n_players, size=random_slots, replace=False):
+                slots[int(idx)] = -1
+        rows.append(slots)
+    return rows
+
+
+def assignment_policy_ids(rows, policy_ids):
+    return [["random" if int(pid) < 0 else policy_ids[int(pid)] for pid in row] for row in rows]
+
+
+def seeds_are_disjoint(seeds, forbidden):
+    return not set(map(int, seeds)).intersection(map(int, forbidden))
+
+
 # ---------------------------------------------------------------------------
 # Episode collection  (bypasses OvercookedSimulation for full control)
 # ---------------------------------------------------------------------------
 def collect_layout_episodes(
     agent, args, layout_name: str, num_episodes: int,
     horizon: int, deterministic: bool, policy_id_str: str,
-    full_obs: bool = False, seed: int = None,
+    full_obs: bool = False, seed: int = None, team_agents=None,
+    team_policy_ids=None, assignment_rows=None,
 ):
     """
     Run *num_episodes* on *layout_name* and return pre-allocated numpy arrays
@@ -145,8 +180,12 @@ def collect_layout_episodes(
         horizon=horizon,
         learner_type="originaler",
     )
-    teammates = [agent] * (num_players - 1)
-    env.set_teammates(teammates)
+    team_agents = list(team_agents or [agent])
+    team_policy_ids = list(team_policy_ids or [policy_id_str])
+    if assignment_rows is None:
+        assignment_rows = [[0] * num_players for _ in range(num_episodes)]
+    if len(assignment_rows) != num_episodes:
+        raise ValueError("assignment row count must equal num_episodes")
 
     # Full-obs: use raw lossless encoding (full W x H x 27 grid per player)
     if full_obs:
@@ -185,13 +224,17 @@ def collect_layout_episodes(
     ep_shaped_r_by_agent = np.zeros((num_episodes, N),      dtype=np.float64)
 
     # --- Set encoding params for agent & teammates -------------------------
-    def _setup_agents(p_idx):
+    def _setup_agents(p_idx, episode_agents):
+        env.set_teammates([episode_agents[i] for i in range(num_players) if i != p_idx])
         env.reset(p_idx=p_idx)
-        agent.set_encoding_params(p_idx, horizon, env=env, is_haha=False, tune_subtasks=False)
-        env.encoding_fn = agent.encoding_fn
-        for t_idx, tm in enumerate(env.teammates):
-            tm.set_encoding_params(t_idx + 1, horizon, env=env, is_haha=False, tune_subtasks=True)
+        learner = episode_agents[p_idx]
+        learner.set_encoding_params(p_idx, horizon, env=env, is_haha=False, tune_subtasks=False)
+        env.encoding_fn = learner.encoding_fn
+        for t_idx in env.t_idxes:
+            tm = env.get_teammate_from_idx(t_idx)
+            tm.set_encoding_params(t_idx, horizon, env=env, is_haha=False, tune_subtasks=True)
         env.deterministic = deterministic
+        return learner
 
     # --- Run episodes ------------------------------------------------------
     ep_t0 = time.time()
@@ -206,7 +249,11 @@ def collect_layout_episodes(
             if th.cuda.is_available():
                 th.cuda.manual_seed_all(episode_seed)
         p_idx = ep % num_players  # rotate ego position
-        _setup_agents(p_idx)
+        row = assignment_rows[ep]
+        if len(row) != num_players:
+            raise ValueError("each team assignment must identify every slot")
+        episode_agents = [DummyAgent("random") if int(pid) < 0 else team_agents[int(pid)] for pid in row]
+        learner = _setup_agents(p_idx, episode_agents)
         env.reset(p_idx=p_idx)
 
         # Initial obs for ALL agents  (N, C, H, W) → (N, H, W, C)
@@ -223,7 +270,7 @@ def collect_layout_episodes(
 
             # Ego action
             ego_obs = env.get_obs(env.p_idx)
-            action = agent.predict(ego_obs, state=env.state, deterministic=deterministic)[0]
+            action = learner.predict(ego_obs, state=env.state, deterministic=deterministic)[0]
 
             # Step (handles teammate predictions internally)
             _, _, done, info = env.step(action)
@@ -263,7 +310,8 @@ def collect_layout_episodes(
                      ep + 1, num_episodes, ep_sparse_r[ep], eps_per_sec, eta)
 
     # --- Build policy_id array ---------------------------------------------
-    policy_id = np.full((num_episodes, N), policy_id_str.encode("utf-8"))
+    policy_id = np.asarray([[x.encode("utf-8") for x in row]
+                            for row in assignment_policy_ids(assignment_rows, team_policy_ids)], dtype="S128")
 
     return {
         "obs": all_obs,
@@ -334,6 +382,11 @@ def write_layout_file(out_dir: Path, layout_name: str, data: dict, metadata: dic
 # ---------------------------------------------------------------------------
 def main():
     cli = parse_args()
+    forbidden = set()
+    if cli.forbidden_seeds:
+        forbidden = {int(x) for x in Path(cli.forbidden_seeds).read_text().split()}
+        if cli.seed is None:
+            raise ValueError("--seed is required with --forbidden-seeds")
 
     # Discover checkpoints
     ckpt_paths = ([Path(cli.checkpoint)] if cli.checkpoint
@@ -380,13 +433,26 @@ def main():
         num_players = getattr(args, "num_players", 2)
         pid = make_policy_id(args, ckpt_path, cli.policy_id)
 
-        log.info("  num_players=%d, layouts=%d, policy_id=%s", num_players, len(layouts), pid)
+        team_agents, team_ids = [agent], [pid]
+        for team_path in cli.team_checkpoint:
+            other, other_args = load_agent_and_args(team_path)
+            if getattr(other_args, "num_players", 2) != num_players:
+                raise ValueError("team checkpoints must have matching agent count")
+            team_agents.append(other)
+            team_ids.append(make_policy_id(other_args, Path(team_path), None))
+        log.info("  num_players=%d, layouts=%d, policies=%s mode=%s", num_players, len(layouts), team_ids, cli.team_mode)
 
         for li, layout_name in enumerate(layouts):
             lt0 = time.time()
             log.info("  [%d/%d] %s  (%d eps) ...", li + 1, len(layouts), layout_name, cli.episodes)
+            episode_seed = None if cli.seed is None else cli.seed + (ci * len(layouts) + li) * cli.episodes
+            if forbidden and not seeds_are_disjoint(range(episode_seed, episode_seed + cli.episodes), forbidden):
+                raise ValueError(f"seed range overlaps held-out inventory for {layout_name}")
 
             try:
+                assignments = make_team_assignments(
+                    cli.team_mode, cli.episodes, num_players, len(team_agents),
+                    (cli.seed or 0) + ci * cli.episodes + li, cli.random_slots)
                 data = collect_layout_episodes(
                     agent=agent, args=args,
                     layout_name=layout_name,
@@ -395,7 +461,10 @@ def main():
                     deterministic=cli.deterministic,
                     policy_id_str=pid,
                     full_obs=cli.full_obs,
-                    seed=None if cli.seed is None else cli.seed + ci * cli.episodes,
+                    seed=episode_seed,
+                    team_agents=team_agents,
+                    team_policy_ids=team_ids,
+                    assignment_rows=assignments,
                 )
             except Exception as e:
                 log.error("    FAILED: %s", e, exc_info=True)
