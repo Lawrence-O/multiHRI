@@ -1,5 +1,6 @@
 import torch as th
 import random
+import time
 import wandb
 from typing import List
 from oai_agents.agents.base_agent import OAITrainer, OAIAgent
@@ -148,8 +149,20 @@ class MEPPopulationManager:
                 self.set_cyclic_mixed_team(trainer, self.timesteps)
             else:
                 trainer.set_new_teammates(curriculum=trainer.curriculum)
+            epoch_started = time.perf_counter()
             trainer.learning_agent.learn(self.epoch_timesteps)
+            epoch_seconds = time.perf_counter() - epoch_started
             self.timesteps += self.epoch_timesteps
+            measured_rate = self.epoch_timesteps / max(epoch_seconds, 1e-9)
+            wandb.log({
+                "train/epoch_seconds": epoch_seconds,
+                "train/aggregate_transitions_per_second": measured_rate,
+            }, step=int(self.timesteps))
+            print(
+                f"MIXED_TEAM_RATE timestep={self.timesteps} epoch_seconds={epoch_seconds:.6f} "
+                f"aggregate_transitions_per_second={measured_rate:.3f}",
+                flush=True,
+            )
 
             for t in self.population:
                 bonus_getter = self.bonus_getter_factory(ego_trainer=t)
