@@ -11,6 +11,7 @@ from oai_agents.common.learner import LearnerType
 from oai_agents.common.multi_setup_trainer import generate_hdim_and_seed
 from oai_agents.common.tags import TeamType, Prefix, KeyCheckpoints
 from scripts.utils.common import generate_name
+from oai_agents.common.mixed_team import cyclic_partner_ids
 
 class MEPPopulationManager:
     def __init__(self, population_size, args):
@@ -104,6 +105,21 @@ class MEPPopulationManager:
             other_agents=self.get_other_agents(ego_trainer=ego_trainer)
         )
 
+    def set_cyclic_mixed_team(self, trainer, timestep):
+        """Assign cyclic population partners to every training environment."""
+        members_by_id = {member.seed: member.learning_agent for member in self.population}
+        if len(members_by_id) != self.population_size:
+            raise ValueError("MEP population seed IDs must be unique")
+        for env_idx in range(trainer.args.n_envs):
+            partner_ids = cyclic_partner_ids(
+                population_ids=list(members_by_id),
+                focal_id=trainer.seed,
+                team_size=trainer.args.num_players,
+                seed=(trainer.args.team_sampling_seed + timestep + env_idx),
+            )
+            partners = [members_by_id[partner_id] for partner_id in partner_ids]
+            trainer.env.env_method("set_teammates", partners, indices=env_idx)
+
     def train_population(self, total_timesteps: int, num_of_ckpoints: int, eval_interval: int):
         checkpoint_interval = total_timesteps // self.args.num_of_ckpoints
         experiment_name = RLAgentTrainer.get_experiment_name(exp_folder=self.args.exp_dir, model_name="maximum_entropy_population")
@@ -128,7 +144,10 @@ class MEPPopulationManager:
 
         while self.timesteps < total_timesteps:
             trainer = random.choice(self.population)
-            trainer.set_new_teammates(curriculum=trainer.curriculum)
+            if getattr(self.args, "mixed_team_training", False):
+                self.set_cyclic_mixed_team(trainer, self.timesteps)
+            else:
+                trainer.set_new_teammates(curriculum=trainer.curriculum)
             trainer.learning_agent.learn(self.epoch_timesteps)
             self.timesteps += self.epoch_timesteps
 

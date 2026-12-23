@@ -41,6 +41,10 @@ def get_arguments(additional_args: Optional[List] = None):
     parser.add_argument('--adversary-total-training-timesteps', type=int,  help='Number of timesteps to train the adversary agent')
     parser.add_argument('--n-x-fcp-total-training-timesteps', type=int, help='Number of timesteps to train the N-X-FCP agent')
     parser.add_argument('--pop-force-training', type=str2bool, help='Flag indicating whether or not to force training of the population')
+    parser.add_argument('--mixed-team-training', type=str2bool, default=False,
+                        help='Train MEP members with cyclic, slot-permuted population teammates')
+    parser.add_argument('--team-sampling-seed', type=int, default=0,
+                        help='Base seed for deterministic mixed-team teammate assignment')
     parser.add_argument('--primary-force-training', type=str2bool, help='Flag indicating whether or not to force training of the primary agent')
     parser.add_argument('--adversary-force-training', type=str2bool, help='Flag indicating whether or not to force training of the adversary agent')
     parser.add_argument('--how-long', type=int)

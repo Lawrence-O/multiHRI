@@ -14,6 +14,7 @@ def test_mixed_and_random_swap_policy_ids_and_seeds():
     rows = GEN.make_team_assignments("random-swap", 200, 3, 5, 818, random_slots=1)
     ids = GEN.assignment_policy_ids(rows, ["s1010", "s13", "s2020", "s2602", "s68"])
     assert all(len(row) == 3 and row.count("random") == 1 for row in ids)
+    assert all(row[0] != "random" for row in ids)
     assert {value for row in ids for value in row if value != "random"} <= {
         "s1010", "s13", "s2020", "s2602", "s68"
     }
@@ -29,7 +30,21 @@ def test_random_agent_samples_uniform_action_ids():
     assert np.all(np.abs(counts / counts.sum() - 1 / 6) < 0.025), counts
 
 
+def test_random_slot_validation_only_applies_to_random_swap():
+    self_play = GEN.make_team_assignments("self-play", 2, 1, 1, 7, random_slots=1)
+    mixed = GEN.make_team_assignments("mixed", 2, 2, 2, 7, random_slots=0)
+    assert self_play == [[0], [0]]
+    assert len(mixed) == 2 and all(len(row) == 2 for row in mixed)
+    try:
+        GEN.make_team_assignments("random-swap", 1, 1, 2, 7, random_slots=1)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("random-swap accepted every slot as random")
+
+
 if __name__ == "__main__":
     test_mixed_and_random_swap_policy_ids_and_seeds()
     test_random_agent_samples_uniform_action_ids()
+    test_random_slot_validation_only_applies_to_random_swap()
     print("PASS team assignments, policy_id slots, seed disjointness, and uniform random actions")

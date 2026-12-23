@@ -131,8 +131,10 @@ def make_team_assignments(mode, episodes, n_players, n_policies, seed, random_sl
     """Return per-episode slot policy indices; -1 denotes uniform-random action."""
     if mode not in ("self-play", "mixed", "random-swap"):
         raise ValueError(f"unknown team mode: {mode}")
-    if n_policies < 1 or random_slots < 1 or random_slots >= n_players:
-        raise ValueError("need policies and 1..N-1 random slots")
+    if n_policies < 1:
+        raise ValueError("need at least one policy")
+    if mode == "random-swap" and (random_slots < 1 or random_slots >= n_players):
+        raise ValueError("random-swap needs 1..N-1 random slots")
     rng = np.random.default_rng(seed)
     rows = []
     for _ in range(episodes):
@@ -140,7 +142,10 @@ def make_team_assignments(mode, episodes, n_players, n_policies, seed, random_sl
         if mode == "self-play":
             slots = [0] * n_players
         elif mode == "random-swap":
-            for idx in rng.choice(n_players, size=random_slots, replace=False):
+            # Slot 0 is the focal checkpoint by collector contract; randomize
+            # teammates only so random-swap cannot replace the target policy.
+            teammate_slots = np.arange(1, n_players)
+            for idx in rng.choice(teammate_slots, size=random_slots, replace=False):
                 slots[int(idx)] = -1
         rows.append(slots)
     return rows
@@ -441,6 +446,8 @@ def main():
             team_agents.append(other)
             team_ids.append(make_policy_id(other_args, Path(team_path), None))
         log.info("  num_players=%d, layouts=%d, policies=%s mode=%s", num_players, len(layouts), team_ids, cli.team_mode)
+        if cli.team_mode == "random-swap" and not 1 <= cli.random_slots < num_players:
+            raise ValueError(f"--random-slots must be in [1, {num_players - 1}] for random-swap")
 
         for li, layout_name in enumerate(layouts):
             lt0 = time.time()
@@ -449,10 +456,10 @@ def main():
             if forbidden and not seeds_are_disjoint(range(episode_seed, episode_seed + cli.episodes), forbidden):
                 raise ValueError(f"seed range overlaps held-out inventory for {layout_name}")
 
+            assignments = make_team_assignments(
+                cli.team_mode, cli.episodes, num_players, len(team_agents),
+                (cli.seed or 0) + ci * cli.episodes + li, cli.random_slots)
             try:
-                assignments = make_team_assignments(
-                    cli.team_mode, cli.episodes, num_players, len(team_agents),
-                    (cli.seed or 0) + ci * cli.episodes + li, cli.random_slots)
                 data = collect_layout_episodes(
                     agent=agent, args=args,
                     layout_name=layout_name,
