@@ -155,6 +155,18 @@ def assignment_policy_ids(rows, policy_ids):
     return [["random" if int(pid) < 0 else policy_ids[int(pid)] for pid in row] for row in rows]
 
 
+def recorded_joint_action(env):
+    """Return the joint action actually applied by the eval environment.
+
+    ``get_joint_action`` exposes the policy proposal. The anti-stuck guard can
+    replace teammate actions before stepping; ``prev_actions`` is assigned
+    after that override and is the action sent to the underlying environment.
+    """
+    if env.prev_actions is None:
+        raise RuntimeError("environment has no applied joint action for this step")
+    return env.prev_actions
+
+
 def seeds_are_disjoint(seeds, forbidden):
     return not set(map(int, seeds)).intersection(map(int, forbidden))
 
@@ -281,7 +293,7 @@ def collect_layout_episodes(
             _, _, done, info = env.step(action)
 
             # Joint action → index per agent
-            joint_action = env.get_joint_action()          # list of tuples / 'interact'
+            joint_action = recorded_joint_action(env)
             for i, a in enumerate(joint_action):
                 all_actions[ep, t, i, 0] = Action.ACTION_TO_INDEX[a]
 

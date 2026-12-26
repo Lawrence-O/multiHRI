@@ -43,8 +43,27 @@ def test_random_slot_validation_only_applies_to_random_swap():
         raise AssertionError("random-swap accepted every slot as random")
 
 
+def test_random_swap_never_replaces_focal_slot():
+    rows = GEN.make_team_assignments("random-swap", 1000, 5, 4, 19, random_slots=2)
+    assert all(row[0] >= 0 and row.count(-1) == 2 for row in rows)
+    assert {slot for row in rows for slot in range(1, 5) if row[slot] == -1} == {1, 2, 3, 4}
+
+
+def test_recorded_joint_action_uses_post_override_actions():
+    class Env:
+        prev_actions = [(0, 0), (1, 0)]  # action actually applied after override
+
+        @staticmethod
+        def get_joint_action():
+            return [(0, 0), (0, 0)]  # original policy proposal
+
+    assert GEN.recorded_joint_action(Env()) == [(0, 0), (1, 0)]
+
+
 if __name__ == "__main__":
     test_mixed_and_random_swap_policy_ids_and_seeds()
     test_random_agent_samples_uniform_action_ids()
     test_random_slot_validation_only_applies_to_random_swap()
-    print("PASS team assignments, policy_id slots, seed disjointness, and uniform random actions")
+    test_random_swap_never_replaces_focal_slot()
+    test_recorded_joint_action_uses_post_override_actions()
+    print("PASS team assignments, random-swap focal slot, applied actions, seed disjointness, and uniform random actions")
