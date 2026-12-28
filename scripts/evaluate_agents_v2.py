@@ -98,6 +98,7 @@ def evaluate_on_layout_with_teammates(args, primary_agent, layout_name, unseen_c
             layout_name=layout_name,
             ret_completed_subtasks=False,
             is_eval_env=True,
+            anti_stuck_override=False,
             horizon=400,
             deterministic=False,
             learner_type='originaler'
@@ -122,7 +123,8 @@ def evaluate_on_layout_with_teammates(args, primary_agent, layout_name, unseen_c
         "unseen_count": unseen_count,
         "teammate_lvl": teammate_lvl,
         "mean_rewards": sum(mean_rewards) / len(mean_rewards) if mean_rewards else 0,
-        "std_rewards": sum(std_rewards) / len(std_rewards) if std_rewards else 0
+        "std_rewards": sum(std_rewards) / len(std_rewards) if std_rewards else 0,
+        "anti_stuck_override_enabled": bool(env.anti_stuck_override)
     }
 
 

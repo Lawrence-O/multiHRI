@@ -126,7 +126,7 @@ def run_episode(task):
     teammates = [load_agent(Path(task['team_path']), args)
                  for _ in range(task['players'] - 1)]
     env = OvercookedGymEnv(args=args, layout_name=task['layout'],
-                          is_eval_env=True, horizon=task['max_steps'],
+                          is_eval_env=True, anti_stuck_override=False, horizon=task['max_steps'],
                           deterministic=False, learner_type='originaler')
     env.set_teammates(teammates)
     env.set_reset_p_idx(0)
@@ -267,7 +267,8 @@ def main():
                     ["git", "rev-parse", "HEAD"], cwd=args.multihri_root.resolve(),
                     text=True).strip(),
                 "reward": "shared sparse return (unduplicated sparse reward sum)",
-                "protocol": "replace slot 0; fixed selected SP teammates; native mHRI SB3 evaluation; stochastic; anti-stuck enabled",
+                "protocol": "replace slot 0; fixed selected SP teammates; native mHRI SB3 evaluation; stochastic; anti-stuck disabled",
+                "anti_stuck_override_enabled": False,
                 "held_out_teammate_training_exposure": "not verified"}
     print(json.dumps(manifest, indent=2), flush=True)
     if args.preflight:

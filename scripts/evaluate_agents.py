@@ -3,6 +3,7 @@ from pathlib import Path
 mp.set_start_method('spawn', force=True)
 
 import hashlib
+import json
 from typing import Sequence
 import itertools
 import concurrent.futures
@@ -338,6 +339,7 @@ def evaluate_agent(args,
                                        layout_name=layout_name,
                                        ret_completed_subtasks=False,
                                        is_eval_env=True,
+            anti_stuck_override=False,
                                        horizon=400,
                                        deterministic=deterministic,
                                        learner_type='originaler'
@@ -357,7 +359,7 @@ def evaluate_agent(args,
 
 
 def evaluate_agent_for_layout(agent_name, path, layout_names, p_idxes, args, deterministic, max_num_teams_per_layout_per_x, number_of_eps, teammate_lvl_set: Sequence[Eval]):
-    fn_args = (args.num_players, path, tuple(layout_names), tuple(p_idxes), deterministic, max_num_teams_per_layout_per_x, number_of_eps, tuple(teammate_lvl_set))
+    fn_args = (args.num_players, path, tuple(layout_names), tuple(p_idxes), deterministic, max_num_teams_per_layout_per_x, number_of_eps, tuple(teammate_lvl_set), False)
     m = hashlib.md5()
     for s in fn_args:
         m.update(str(s).encode())
@@ -393,6 +395,7 @@ def evaluate_agent_for_layout(agent_name, path, layout_names, p_idxes, args, det
         Path('eval_cache').mkdir(parents=True, exist_ok=True)
         with open(cached_eval, "wb") as f:
             pkl.dump((teammate_lvl_set, mean_rewards, std_rewards), f)
+        cached_eval.with_suffix(".meta.json").write_text(json.dumps({"anti_stuck_override_enabled": False, "result_cache": str(cached_eval)}, indent=2) + "\n")
 
     return agent_name, str(teammate_lvl_set), mean_rewards, std_rewards
 

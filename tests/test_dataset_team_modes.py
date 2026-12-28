@@ -91,3 +91,9 @@ def test_recorded_action_equals_executed_action_when_override_off():
     executed = OvercookedGymEnv._apply_eval_anti_stuck_override(env, list(proposed))
     assert executed == proposed
     assert GEN.recorded_joint_action(env) == executed
+
+
+def test_eval_environment_override_defaults_off():
+    import inspect
+    from oai_agents.gym_environments.base_overcooked_env import OvercookedGymEnv
+    assert inspect.signature(OvercookedGymEnv.__init__).parameters["anti_stuck_override"].default is False

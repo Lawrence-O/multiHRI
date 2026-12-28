@@ -133,7 +133,7 @@ class OvercookedSubtaskGymEnv(OvercookedGymEnv):
 
         # If the state didn't change from the previous timestep and the agent is choosing the same action
         # then play a random action instead. Prevents agents from getting stuck
-        if self.is_eval_env:
+        if self.is_eval_env and self.anti_stuck_override:
             if self.prev_state and self.state.time_independent_equal(self.prev_state) and tuple(self.joint_action) == tuple(self.prev_actions):
                 self.joint_action = [np.random.choice(range(len(Direction.ALL_DIRECTIONS))),
                                      np.random.choice(range(len(Direction.ALL_DIRECTIONS)))]

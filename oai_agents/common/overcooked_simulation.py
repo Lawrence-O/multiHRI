@@ -9,11 +9,13 @@ class OvercookedSimulation:
     def __init__(self, args, agent, teammates, layout_name, p_idx, horizon=400):
         self.args = args
         self.layout_name = layout_name
+        self.anti_stuck_override_enabled = False
 
         self.env = OvercookedGymEnv(args=args,
                                     layout_name=self.layout_name,
                                     ret_completed_subtasks=False,
                                     is_eval_env=True,
+                                    anti_stuck_override=self.anti_stuck_override_enabled,
                                     horizon=horizon,
                                     learner_type='originaler')
 

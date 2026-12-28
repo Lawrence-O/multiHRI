@@ -35,7 +35,7 @@ class OvercookedGymEnv(Env):
     metadata = {'render.modes': ['human']}
 
     def __init__(self, learner_type, grid_shape=None, ret_completed_subtasks=False, stack_frames=False, is_eval_env=False,
-                 shape_rewards=False, enc_fn=None, full_init=True, args=None, deterministic=False, start_timestep: int = 0, anti_stuck_override: bool = True,
+                 shape_rewards=False, enc_fn=None, full_init=True, args=None, deterministic=False, start_timestep: int = 0, anti_stuck_override: bool = False,
                  **kwargs):
         self.is_eval_env = is_eval_env
         self.anti_stuck_override = bool(anti_stuck_override)
