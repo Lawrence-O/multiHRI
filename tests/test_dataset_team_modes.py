@@ -89,6 +89,7 @@ def test_recorded_action_equals_executed_action_when_override_off():
     )
     proposed = [(0, 0), (1, 0), (0, 1)]
     executed = OvercookedGymEnv._apply_eval_anti_stuck_override(env, list(proposed))
+    env.prev_actions = executed  # BaseEnv.step records this post-override value.
     assert executed == proposed
     assert GEN.recorded_joint_action(env) == executed
 
