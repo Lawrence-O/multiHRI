@@ -77,6 +77,8 @@ def parse_args():
                         help="Episode horizon (default: 400)")
     parser.add_argument("--layouts", type=str, nargs="*", default=None,
                         help="Override layout list (default: agent's training layouts)")
+    parser.add_argument("--anti-stuck-override", action="store_true",
+                        help="Enable the legacy eval anti-stuck action replacement (default: off)")
     parser.add_argument("--deterministic", action="store_true",
                         help="Deterministic actions (default: stochastic)")
     parser.add_argument("--full-obs", action="store_true",
@@ -178,6 +180,7 @@ def collect_layout_episodes(
     agent, args, layout_name: str, num_episodes: int,
     horizon: int, deterministic: bool, policy_id_str: str,
     full_obs: bool = False, seed: int = None, team_agents=None,
+    anti_stuck_override: bool = False,
     team_policy_ids=None, assignment_rows=None,
 ):
     """
@@ -194,6 +197,7 @@ def collect_layout_episodes(
         layout_name=layout_name,
         ret_completed_subtasks=False,
         is_eval_env=True,
+        anti_stuck_override=anti_stuck_override,
         horizon=horizon,
         learner_type="originaler",
     )
@@ -436,6 +440,7 @@ def main():
         "episodes_per_layout_per_ckpt": cli.episodes,
         "num_checkpoints": len(ckpt_paths),
         "checkpoint_paths": json.dumps([str(p) for p in ckpt_paths]),
+        "anti_stuck_override_enabled": bool(cli.anti_stuck_override),
     }
 
     total_eps = 0
@@ -484,6 +489,7 @@ def main():
                     team_agents=team_agents,
                     team_policy_ids=team_ids,
                     assignment_rows=assignments,
+                    anti_stuck_override=cli.anti_stuck_override,
                 )
             except Exception as e:
                 log.error("    FAILED: %s", e, exc_info=True)

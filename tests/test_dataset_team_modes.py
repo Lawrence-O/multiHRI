@@ -67,3 +67,27 @@ if __name__ == "__main__":
     test_random_swap_never_replaces_focal_slot()
     test_recorded_joint_action_uses_post_override_actions()
     print("PASS team assignments, random-swap focal slot, applied actions, seed disjointness, and uniform random actions")
+
+
+def test_dataset_generator_anti_stuck_override_defaults_off(monkeypatch):
+    import sys
+    monkeypatch.setattr(sys, "argv", ["generate_hdf5_dataset.py", "--checkpoint", "dummy"])
+    assert GEN.parse_args().anti_stuck_override is False
+    monkeypatch.setattr(sys, "argv", ["generate_hdf5_dataset.py", "--checkpoint", "dummy", "--anti-stuck-override"])
+    assert GEN.parse_args().anti_stuck_override is True
+
+
+def test_recorded_action_equals_executed_action_when_override_off():
+    from types import SimpleNamespace
+    from oai_agents.gym_environments.base_overcooked_env import OvercookedGymEnv
+
+    env = SimpleNamespace(
+        anti_stuck_override=False,
+        prev_state=None,
+        state=object(),
+        prev_actions=None,
+    )
+    proposed = [(0, 0), (1, 0), (0, 1)]
+    executed = OvercookedGymEnv._apply_eval_anti_stuck_override(env, list(proposed))
+    assert executed == proposed
+    assert GEN.recorded_joint_action(env) == executed

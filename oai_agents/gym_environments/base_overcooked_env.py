@@ -35,9 +35,10 @@ class OvercookedGymEnv(Env):
     metadata = {'render.modes': ['human']}
 
     def __init__(self, learner_type, grid_shape=None, ret_completed_subtasks=False, stack_frames=False, is_eval_env=False,
-                 shape_rewards=False, enc_fn=None, full_init=True, args=None, deterministic=False, start_timestep: int = 0,
+                 shape_rewards=False, enc_fn=None, full_init=True, args=None, deterministic=False, start_timestep: int = 0, anti_stuck_override: bool = True,
                  **kwargs):
         self.is_eval_env = is_eval_env
+        self.anti_stuck_override = bool(anti_stuck_override)
         self.args = args
         self.device = args.device
         # Observation encoding setup
@@ -248,6 +249,17 @@ class OvercookedGymEnv(Env):
         """Set pre-computed teammate actions for the next step() call."""
         self._precomputed_teammate_actions = actions
 
+    def _apply_eval_anti_stuck_override(self, joint_action):
+        """Apply the legacy eval-only stuck-action replacement when explicitly enabled."""
+        if self.anti_stuck_override and self.prev_state and self.state.time_independent_equal(self.prev_state) and tuple(joint_action) == tuple(self.prev_actions):
+            joint_action = deepcopy(joint_action)
+            for t_idx in self.t_idxes:
+                tm = self.get_teammate_from_idx(t_idx)
+                if type(tm) != CustomAgent:
+                    joint_action[t_idx] = Direction.INDEX_TO_DIRECTION[self.step_count % 4]
+        self.prev_state, self.prev_actions = deepcopy(self.state), deepcopy(joint_action)
+        return joint_action
+
     def step(self, action):
         if len(self.teammates) == 0 and self.args.num_players > 1:
             raise ValueError('set_teammates must be set called before starting game.')
@@ -277,14 +289,7 @@ class OvercookedGymEnv(Env):
         # If the state didn't change from the previous timestep and the agent is choosing the same action
         # then play a random action instead. Prevents agents from getting stuck
         if self.is_eval_env:
-            if self.prev_state and self.state.time_independent_equal(self.prev_state) and tuple(joint_action) == tuple(
-                    self.prev_actions):
-                joint_action = deepcopy(self.joint_action)
-                for t_idx in self.t_idxes:
-                    tm = self.get_teammate_from_idx(t_idx)
-                    if type(tm) != CustomAgent:
-                        joint_action[t_idx] = Direction.INDEX_TO_DIRECTION[self.step_count % 4]
-            self.prev_state, self.prev_actions = deepcopy(self.state), deepcopy(joint_action)
+            joint_action = self._apply_eval_anti_stuck_override(joint_action)
 
         self.state, reward, done, info = self.env.step(joint_action)
         for t_idx in self.t_idxes: # Should be right after env.step
@@ -352,6 +357,17 @@ class BonusOvercookedGymEnv(OvercookedGymEnv):
     def __init__(self, *args, bonus_getter=lambda obs, action: 0.0, **kwargs):
         super().__init__(*args, **kwargs)
         self.bonus_getter = bonus_getter
+
+    def _apply_eval_anti_stuck_override(self, joint_action):
+        """Apply the legacy eval-only stuck-action replacement when explicitly enabled."""
+        if self.anti_stuck_override and self.prev_state and self.state.time_independent_equal(self.prev_state) and tuple(joint_action) == tuple(self.prev_actions):
+            joint_action = deepcopy(joint_action)
+            for t_idx in self.t_idxes:
+                tm = self.get_teammate_from_idx(t_idx)
+                if type(tm) != CustomAgent:
+                    joint_action[t_idx] = Direction.INDEX_TO_DIRECTION[self.step_count % 4]
+        self.prev_state, self.prev_actions = deepcopy(self.state), deepcopy(joint_action)
+        return joint_action
 
     def step(self, action):
         obs = self.get_obs(c_idx=self.p_idx)
